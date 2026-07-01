@@ -9,6 +9,7 @@ are byte-equal.
 The split between this module and eval_kg.py exists so the normalization logic
 is unit-testable without a live backend.
 """
+import re
 
 
 KEYWORDS = (
@@ -27,6 +28,13 @@ def normalize_cypher(s: str) -> str:
     collapse and keyword uppercasing. See the module docstring for the full
     methodology paragraph.
     """
-    # TODO: implement per the methodology. The keyword list is closed (the W9B
-    # mapper's vocabulary).
-    raise NotImplementedError
+    # Step 1: Collapse whitespace and strip
+    s = re.sub(r"\s+", " ", s).strip()
+    
+    # Step 2: Uppercase keywords (case-insensitive substitution)
+    # Process keywords in order of descending length (to handle "ORDER BY" before "BY", etc.)
+    sorted_keywords = sorted(KEYWORDS, key=lambda k: -len(k))
+    for keyword in sorted_keywords:
+        s = re.sub(re.compile(re.escape(keyword), re.IGNORECASE), keyword, s)
+    
+    return s

@@ -4,7 +4,7 @@ Methodology (NL -> Cypher exact-match -- post-normalization string equality):
 
 Filter predictions to the question_ids in the gold fixture
 (`data/kg_questions.json`). Normalize both predicted Cypher and gold Cypher
-using `re.sub(r"\\s+", " ", s).strip()` (whitespace collapse + leading/trailing
+using `re.sub(r"\s+", " ", s).strip()` (whitespace collapse + leading/trailing
 strip), then uppercase the seven Cypher keywords MATCH, RETURN, WHERE,
 OPTIONAL, WITH, LIMIT, ORDER BY in both strings using case-insensitive
 substitution. Exact-match = the normalized predicted string equals the
@@ -40,13 +40,80 @@ def load_fixture():
 
 def run() -> Tuple[float, list]:
     """Run the harness end-to-end. Returns (exact_match_rate, per_question_results)."""
-    # TODO: implement per the methodology.
-    # Steps:
-    #   1. Load the fixture.
-    #   2. For each question, POST /kg/query with {"question": q}.
-    #   3. If the response is 422 with UnsupportedQueryError, mark the question
-    #      "excluded" -- do not count it in the denominator.
-    #   4. Otherwise, read the returned cypher field, normalize both predicted
-    #      and gold via lib.cypher_normalizer.normalize_cypher, compare.
-    #   5. Aggregate exact-match rate = matched / (total - excluded).
-    raise NotImplementedError
+    fixture = load_fixture()
+    per_question_results = []
+    matched = 0
+    total = len(fixture)
+    excluded = 0
+    
+    for question in fixture:
+        qid = question["question_id"]
+        q_text = question["question"]
+        gold_cypher = question["gold_cypher"]
+        
+        try:
+            response = httpx.post(f"{API_URL}/kg/query", json={"question": q_text})
+            response.raise_for_status()
+            pred_cypher = response.json()["cypher"]
+            
+            normalized_gold = normalize_cypher(gold_cypher)
+            normalized_pred = normalize_cypher(pred_cypher)
+            is_match = normalized_gold == normalized_pred
+            if is_match:
+                matched += 1
+            
+            per_question_results.append({
+                "question_id": qid,
+                "question": q_text,
+                "gold_cypher": gold_cypher,
+                "pred_cypher": pred_cypher,
+                "normalized_gold": normalized_gold,
+                "normalized_pred": normalized_pred,
+                "exact_match": is_match,
+                "excluded": False,
+                "error": None,
+            })
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 422:
+                detail = e.response.json().get("detail", {})
+                if detail.get("reason") == "UnsupportedQueryError":
+                    excluded += 1
+                    per_question_results.append({
+                        "question_id": qid,
+                        "question": q_text,
+                        "gold_cypher": gold_cypher,
+                        "pred_cypher": None,
+                        "normalized_gold": None,
+                        "normalized_pred": None,
+                        "exact_match": False,
+                        "excluded": True,
+                        "error": "UnsupportedQueryError",
+                    })
+                else:
+                    per_question_results.append({
+                        "question_id": qid,
+                        "question": q_text,
+                        "gold_cypher": gold_cypher,
+                        "pred_cypher": None,
+                        "normalized_gold": None,
+                        "normalized_pred": None,
+                        "exact_match": False,
+                        "excluded": False,
+                        "error": str(e),
+                    })
+            else:
+                per_question_results.append({
+                    "question_id": qid,
+                    "question": q_text,
+                    "gold_cypher": gold_cypher,
+                    "pred_cypher": None,
+                    "normalized_gold": None,
+                    "normalized_pred": None,
+                    "exact_match": False,
+                    "excluded": False,
+                    "error": str(e),
+                })
+    
+    denominator = total - excluded
+    exact_match_rate = matched / denominator if denominator != 0 else 0.0
+    return exact_match_rate, per_question_results

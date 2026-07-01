@@ -42,12 +42,52 @@ def load_fixture():
 
 def run() -> Tuple[float, list]:
     """Run the harness end-to-end. Returns (grounding_rate, per_question_results)."""
-    # TODO: implement per the methodology.
-    # Steps:
-    #   1. Load the fixture.
-    #   2. For each question, POST /rag/answer with the question and k.
-    #   3. Check is_decline first; if True, exclude from denominator.
-    #   4. Otherwise, gather the candidate_ids from the response's
-    #      `retrieved` field, call lib.grounding_scorer.is_grounded.
-    #   5. Aggregate grounding_rate = grounded / (total - declined).
-    raise NotImplementedError
+    fixture = load_fixture()
+    per_question_results = []
+    grounded = 0
+    total = len(fixture)
+    declined = 0
+
+    for question in fixture:
+        qid = question["question_id"]
+        q_text = question["question"]
+        k = question["k"]
+
+        response = httpx.post(f"{API_URL}/rag/answer", json={"question": q_text, "k": k})
+        response.raise_for_status()
+        resp_json = response.json()
+
+        candidate_ids = [c["chunk_id"] for c in resp_json.get("retrieved", [])]
+        citation_ids = [c["chunk_id"] for c in resp_json.get("citations", [])]
+
+        if is_decline(resp_json):
+            declined += 1
+            per_question_results.append({
+                "question_id": qid,
+                "question": q_text,
+                "answer": resp_json["answer"],
+                "citations": citation_ids,
+                "retrieved": candidate_ids,
+                "grounded": False,
+                "declined": True,
+            })
+        else:
+            is_g = is_grounded(resp_json, candidate_ids)
+            if is_g:
+                grounded += 1
+            per_question_results.append({
+                "question_id": qid,
+                "question": q_text,
+                "answer": resp_json["answer"],
+                "citations": citation_ids,
+                "retrieved": candidate_ids,
+                "grounded": is_g,
+                "declined": False,
+            })
+
+    denominator = total - declined
+    if denominator == 0:
+        grounding_rate = 0.0
+    else:
+        grounding_rate = grounded / denominator
+    return grounding_rate, per_question_results
